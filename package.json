@@ -1,0 +1,19 @@
+{
+  "name": "takadimi",
+  "private": true,
+  "version": "0.1.0",
+  "homepage": "https://jaranolsen.github.io/takadimi/",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test notation.test.mjs"
+  },
+  "dependencies": {
+    "vexflow": "^5.0.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1"
+  }
+}
