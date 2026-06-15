@@ -880,12 +880,62 @@ input[type="range"] {
 
 @media (max-width: 600px) {
   .page {
-    padding: 20px 14px 34px;
+    padding: 14px 10px 28px;
   }
 
   .app {
-    padding: 16px;
-    border-radius: 20px;
+    padding: 12px;
+    border-radius: 18px;
+  }
+
+  .app-header {
+    border-radius: 16px;
+    padding: 10px 14px;
+  }
+
+  .eyebrow {
+    font-size: 1.7rem;
+    line-height: 1;
+  }
+
+  .collapsible[open] {
+    padding: 14px;
+  }
+
+  .collapsible:not([open]) {
+    padding: 12px 14px;
+  }
+
+  .collapse-summary {
+    font-size: 1.38rem;
+  }
+
+  .grid-section,
+  .track-section {
+    border-radius: 18px;
+  }
+
+  .grid-section {
+    overflow-x: visible;
+  }
+
+  .rhythm-grid {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .row-cells {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .cell {
+    height: 38px;
+    min-width: 0;
+  }
+
+  .cell.beat-start {
+    border-left-width: 2px;
   }
 
   .panel-controls,
@@ -937,10 +987,7 @@ input[type="range"] {
   }
 
   .track-actions--single-row {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(118px, 1fr);
-    grid-template-columns: none;
-    overflow-x: auto;
+    grid-template-columns: 1fr;
     padding-bottom: 2px;
   }
 
@@ -955,6 +1002,18 @@ input[type="range"] {
 
   .track-takadimi {
     grid-template-columns: repeat(32, minmax(3px, 1fr));
+    overflow-x: clip;
+  }
+
+  .takadimi-grid-unit {
+    font-size: 0.72rem;
+  }
+
+  .track-status {
+    align-items: flex-start;
+    border-radius: 12px;
+    line-height: 1.35;
+    white-space: normal;
   }
 
   .more-actions {
@@ -967,5 +1026,30 @@ input[type="range"] {
 
   .output-beats {
     --output-columns: 1 !important;
+    min-width: 0;
+  }
+
+  .beat-card {
+    padding: 12px;
+    border-radius: 14px;
+    min-width: 0;
+  }
+
+  .sheet-beats .beat-card {
+    padding: 6px 4px 8px;
+  }
+
+  .sheet-card-body,
+  .sheet-notation {
+    min-width: 0;
+  }
+
+  .sheet-notation svg {
+    margin: -14px 0 -16px;
+    max-width: 100%;
+  }
+
+  .sheet-takadimi {
+    font-size: 0.7rem;
   }
 }
