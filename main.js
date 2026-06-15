@@ -68,6 +68,7 @@ const modeSongBtn = document.getElementById("modeSongBtn");
 const tempoInput = document.getElementById("tempoInput");
 const metroVolume = document.getElementById("metroVolume");
 const autoscrollToggle = document.getElementById("autoscrollToggle");
+const titleTrigger = document.getElementById("titleTrigger");
 const uiStatusLive = document.getElementById("uiStatusLive");
 
 const cells = [];
@@ -108,6 +109,16 @@ let activeTakadimiUnit = null;
 let activeSheetUnit = null;
 let autoScrollEnabled = false;
 let takadimiOutputLayoutFrame = null;
+let metteModeEnabled = false;
+let metteTapTimes = [];
+let metteOverlay = null;
+let metteOverlayTimer = null;
+
+const METTE_TAP_COUNT = 8;
+const METTE_TAP_WINDOW_MS = 1800;
+const METTE_OVERLAY_MS = 2200;
+const SWING_LONG_STEP_DIVISOR = 6;
+const SWING_SHORT_STEP_DIVISOR = 12;
 
 const clampTempo = (value) => {
   const tempo = Number(value);
@@ -125,6 +136,25 @@ const clampVolume = (value) => {
   return Math.min(100, Math.max(0, volume));
 };
 
+const createAudioContext = () => {
+  const AudioContextConstructor = window.AudioContext ?? window.webkitAudioContext;
+  return AudioContextConstructor ? new AudioContextConstructor() : null;
+};
+
+const ensureAudioContext = async () => {
+  if (!audioContext) {
+    audioContext = createAudioContext();
+  }
+  if (!audioContext) {
+    announceStatus("Audio is not available in this browser.");
+    return false;
+  }
+  if (audioContext.state === "suspended") {
+    await audioContext.resume();
+  }
+  return audioContext.state !== "closed";
+};
+
 const getMetronomeVolume = () => clampVolume(metroVolume.value) / 100;
 
 const announceStatus = (message) => {
@@ -135,6 +165,39 @@ const announceStatus = (message) => {
   window.setTimeout(() => {
     uiStatusLive.textContent = message;
   }, 25);
+};
+
+const getMetteOverlay = () => {
+  if (metteOverlay) {
+    return metteOverlay;
+  }
+
+  const overlay = document.createElement("div");
+  overlay.className = "mette-mode-overlay";
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.setAttribute("role", "status");
+  overlay.setAttribute("aria-live", "polite");
+
+  const card = document.createElement("div");
+  card.className = "mette-mode-card";
+  card.textContent = "METTE MODE";
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  metteOverlay = overlay;
+  return metteOverlay;
+};
+
+const showMetteOverlay = () => {
+  const overlay = getMetteOverlay();
+  window.clearTimeout(metteOverlayTimer);
+  overlay.classList.remove("is-visible");
+  void overlay.offsetWidth;
+  overlay.setAttribute("aria-hidden", "false");
+  overlay.classList.add("is-visible");
+  metteOverlayTimer = window.setTimeout(() => {
+    overlay.classList.remove("is-visible");
+    overlay.setAttribute("aria-hidden", "true");
+  }, METTE_OVERLAY_MS);
 };
 
 const isTextEditingTarget = (target) => {
@@ -454,18 +517,61 @@ const resolveOutputBarForBarPlayback = () => {
   return null;
 };
 
+const positiveModulo = (value, divisor) => ((value % divisor) + divisor) % divisor;
+
+const getStepDuration = (stepInBar, secondsPerBeat) => {
+  if (!metteModeEnabled) {
+    return secondsPerBeat / STEPS_PER_BEAT;
+  }
+
+  const stepInBeat = stepInBar % STEPS_PER_BEAT;
+  return stepInBeat < STEPS_PER_BEAT / 2
+    ? secondsPerBeat / SWING_LONG_STEP_DIVISOR
+    : secondsPerBeat / SWING_SHORT_STEP_DIVISOR;
+};
+
+const getPlaybackStepAtElapsed = (elapsed, totalSteps, tempo) => {
+  const secondsPerBeat = 60 / tempo;
+
+  if (!metteModeEnabled) {
+    const secondsPerStep = secondsPerBeat / STEPS_PER_BEAT;
+    return Math.min(
+      totalSteps - 1,
+      Math.floor(positiveModulo(elapsed, totalSteps * secondsPerStep) / secondsPerStep)
+    );
+  }
+
+  const beatCount = totalSteps / STEPS_PER_BEAT;
+  const cycleDuration = beatCount * secondsPerBeat;
+  const cycleElapsed = positiveModulo(elapsed, cycleDuration);
+  const beatIndex = Math.min(beatCount - 1, Math.floor(cycleElapsed / secondsPerBeat));
+  const beatElapsed = cycleElapsed - beatIndex * secondsPerBeat;
+  const longStepDuration = secondsPerBeat / SWING_LONG_STEP_DIVISOR;
+  const shortStepDuration = secondsPerBeat / SWING_SHORT_STEP_DIVISOR;
+  const swungHalfBeat = longStepDuration * (STEPS_PER_BEAT / 2);
+  const stepInBeat =
+    beatElapsed < swungHalfBeat
+      ? Math.min(
+          STEPS_PER_BEAT / 2 - 1,
+          Math.floor(beatElapsed / longStepDuration)
+        )
+      : STEPS_PER_BEAT / 2 +
+        Math.min(
+          STEPS_PER_BEAT / 2 - 1,
+          Math.floor((beatElapsed - swungHalfBeat) / shortStepDuration)
+        );
+
+  return Math.min(totalSteps - 1, beatIndex * STEPS_PER_BEAT + stepInBeat);
+};
+
 const updatePlayhead = () => {
   if (!isPlaying || !audioContext) {
     return;
   }
   const tempo = clampTempo(tempoInput.value);
-  const secondsPerBeat = 60 / tempo;
-  const secondsPerStep = secondsPerBeat / STEPS_PER_BEAT;
   const elapsed = audioContext.currentTime - playStartTime;
   const totalSteps = playbackLength;
-  const step =
-    ((Math.floor(elapsed / secondsPerStep) % totalSteps) + totalSteps) %
-    totalSteps;
+  const step = getPlaybackStepAtElapsed(elapsed, totalSteps, tempo);
   const barIndex = Math.floor(step / TOTAL_STEPS);
   const stepInBar = step % TOTAL_STEPS;
   const useSongVisual = playMode === "song" && songBars.length > 0;
@@ -1262,6 +1368,47 @@ const playKick = (time) => {
   osc.stop(time + 0.22);
 };
 
+const playMetteTone = (time, frequency, volume = 0.22, duration = 0.12) => {
+  if (!audioContext) {
+    return;
+  }
+
+  const osc = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(frequency, time);
+  osc.frequency.exponentialRampToValueAtTime(frequency * 1.18, time + duration);
+
+  gain.gain.setValueAtTime(0.0001, time);
+  gain.gain.exponentialRampToValueAtTime(volume, time + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+  osc.connect(gain);
+  gain.connect(audioContext.destination);
+  osc.start(time);
+  osc.stop(time + duration + 0.03);
+};
+
+const playMetteTick = (time, stepInBar) => {
+  const beatIndex = Math.floor(stepInBar / STEPS_PER_BEAT);
+  const frequencies = [392, 523.25, 659.25, 783.99];
+  const frequency = frequencies[beatIndex % frequencies.length];
+  playMetteTone(time, frequency, stepInBar % STEPS_PER_BEAT === 0 ? 0.18 : 0.13, 0.075);
+};
+
+const playMetteFanfare = async () => {
+  if (!(await ensureAudioContext())) {
+    return;
+  }
+
+  const start = audioContext.currentTime + 0.02;
+  [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.51, 1567.98].forEach(
+    (frequency, index) => {
+      playMetteTone(start + index * 0.075, frequency, index >= 5 ? 0.24 : 0.19, 0.12);
+    }
+  );
+};
+
 const scheduler = () => {
   if (!audioContext || !isPlaying) {
     return;
@@ -1269,12 +1416,12 @@ const scheduler = () => {
 
   const tempo = clampTempo(tempoInput.value);
   const secondsPerBeat = 60 / tempo;
-  const secondsPerStep = secondsPerBeat / STEPS_PER_BEAT;
 
   while (nextNoteTime < audioContext.currentTime + 0.1) {
     const barIndex = Math.floor(currentStep / TOTAL_STEPS);
     const stepInBar = currentStep % TOTAL_STEPS;
     const bar = playbackBars[barIndex];
+    const hasOnset = Boolean(bar && bar.onsets.has(stepInBar));
 
     if (stepInBar % STEPS_PER_BEAT === 0) {
       playClick(nextNoteTime, true);
@@ -1282,21 +1429,21 @@ const scheduler = () => {
     if (stepInBar === 0) {
       playKick(nextNoteTime);
     }
-    if (bar && bar.onsets.has(stepInBar)) {
+    if (hasOnset) {
       playClick(nextNoteTime, false);
     }
+    if (metteModeEnabled && (stepInBar % STEPS_PER_BEAT === 0 || hasOnset)) {
+      playMetteTick(nextNoteTime, stepInBar);
+    }
 
-    nextNoteTime += secondsPerStep;
+    nextNoteTime += getStepDuration(stepInBar, secondsPerBeat);
     currentStep = (currentStep + 1) % playbackLength;
   }
 };
 
 const startPlayback = async () => {
-  if (!audioContext) {
-    audioContext = new AudioContext();
-  }
-  if (audioContext.state === "suspended") {
-    await audioContext.resume();
+  if (!(await ensureAudioContext())) {
+    return;
   }
 
   playbackBars = buildPlaybackBars();
@@ -1765,6 +1912,39 @@ const handleGlobalShortcuts = (event) => {
   }
 };
 
+const activateMetteMode = async () => {
+  const wasPlaying = isPlaying;
+  const wasAlreadyEnabled = metteModeEnabled;
+
+  metteModeEnabled = true;
+  document.body.classList.add("mette-mode-active");
+  titleTrigger?.setAttribute(
+    "aria-label",
+    "Takadimi Rhythm Builder title, Mette mode active"
+  );
+  showMetteOverlay();
+  announceStatus("Mette mode activated. Rhythms are now swung.");
+  await playMetteFanfare();
+
+  if (wasPlaying && !wasAlreadyEnabled) {
+    stopPlayback();
+    await startPlayback();
+  }
+};
+
+const handleTitleTriggerClick = () => {
+  const now = Date.now();
+  metteTapTimes = metteTapTimes.filter((tapTime) => now - tapTime <= METTE_TAP_WINDOW_MS);
+  metteTapTimes.push(now);
+
+  if (metteTapTimes.length < METTE_TAP_COUNT) {
+    return;
+  }
+
+  metteTapTimes = [];
+  activateMetteMode();
+};
+
 clearBtn.addEventListener("click", clearGrid);
 addBarBtn.addEventListener("click", addBarToSong);
 updateBarBtn.addEventListener("click", updateSelectedBar);
@@ -1782,6 +1962,7 @@ modeSongBtn.addEventListener("click", () => setPlayMode("song"));
 autoscrollToggle.addEventListener("change", () => {
   setAutoScrollEnabled(autoscrollToggle.checked);
 });
+titleTrigger?.addEventListener("click", handleTitleTriggerClick);
 songActions?.addEventListener("toggle", syncSongActionsStickyState);
 window.addEventListener("resize", handleWindowResize);
 window.addEventListener("keydown", handleGlobalShortcuts);
